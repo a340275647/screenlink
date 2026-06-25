@@ -1,110 +1,76 @@
-name: Build Custom Android APK (ScreenLink)
+name: Build Android APK
 
 on:
-  push:
-    branches: [ master, main ]
   workflow_dispatch:
-
-env:
-  RUST_VERSION: "1.75"
-  FLUTTER_VERSION: "3.24.5"
-  NDK_VERSION: "r28c"
-  CARGO_NDK_VERSION: "3.1.2"
-  VCPKG_COMMIT_ID: "120deac3062162151622ca4860575a33844ba10b"
+  push:
+    branches: [master, main]
 
 jobs:
-  build-android:
+  build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Free Disk Space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: false
-
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Fix Kotlin package directory structure
+      - name: Fix package directory
         run: |
           mkdir -p flutter/android/app/src/main/kotlin/com/screen/link
-          mv flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/* flutter/android/app/src/main/kotlin/com/screen/link/
+          mv flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/* flutter/android/app/src/main/kotlin/com/screen/link/ || true
           rm -rf flutter/android/app/src/main/kotlin/com/carriez
 
-      - name: Install dependencies
+      - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-               clang cmake curl gcc-multilib git g++ g++-multilib \
-               libasound2-dev libc6-dev libclang-dev libgstreamer1.0-dev \
-               libgstreamer-plugins-base1.0-dev libgtk-3-dev libpam0g-dev \
-               libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev \
-               libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm \
-               ninja-build openjdk-17-jdk-headless pkg-config tree wget
+          sudo apt-get install -y clang cmake curl gcc-multilib git g++ g++-multilib libasound2-dev libc6-dev libclang-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm ninja-build openjdk-17-jdk-headless pkg-config wget
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          flutter-version: 3.24.5
 
-      - name: Install Android NDK
-        uses: nttld/setup-ndk@v1
+      - uses: nttld/setup-ndk@v1
         id: setup-ndk
         with:
-          ndk-version: ${{ env.NDK_VERSION }}
+          ndk-version: r28c
           add-to-path: true
 
-      - name: Setup vcpkg
-        uses: lukka/run-vcpkg@v11
+      - uses: lukka/run-vcpkg@v11
         with:
           vcpkgDirectory: /opt/vcpkg
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
           doNotCache: false
 
-      - name: Install vcpkg dependencies for Android
+      - name: Build vcpkg deps
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           for TARGET in arm64-v8a armeabi-v7a x86_64; do
-            echo "=== Building vcpkg deps for $TARGET ==="
             ./flutter/build_android_deps.sh "$TARGET"
           done
         shell: bash
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+      - uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: ${{ env.RUST_VERSION }}
+          toolchain: 1.75
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-          components: "rustfmt"
+          components: rustfmt
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+      - run: cargo install cargo-ndk --version 3.1.2 --locked
 
-      - name: Build Rust libraries
+      - name: Build Rust libs
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-
           ./flutter/ndk_arm64.sh
           mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
           cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
-
           ./flutter/ndk_arm.sh
           mkdir -p ./flutter/android/app/src/main/jniLibs/armeabi-v7a
           cp ./target/armv7-linux-androideabi/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so
-
           ./flutter/ndk_x64.sh
           mkdir -p ./flutter/android/app/src/main/jniLibs/x86_64
           cp ./target/x86_64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so
@@ -116,14 +82,12 @@ jobs:
           flutter pub get
           flutter build apk --release --target-platform android-arm64,android-arm,android-x64
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: screenlink-apk
           path: flutter/build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Upload universal APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: screenlink-universal-apk
           path: flutter/build/app/outputs/flutter-apk/app-universal-release.apk
